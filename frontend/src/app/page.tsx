@@ -9,9 +9,11 @@ import { TimelineView } from '@/components/TimelineView';
 import { ProcessTreeView } from '@/components/ProcessTreeView';
 import { ResourceMetricsView } from '@/components/ResourceMetricsView';
 import { UploadPanel } from '@/components/UploadPanel';
+import { ToolCallView } from '@/components/ToolCallView';
+import { PromptView } from '@/components/PromptView';
 import { Event } from '@/types/event';
 
-type ViewMode = 'log' | 'timeline' | 'process-tree' | 'metrics';
+type ViewMode = 'log' | 'timeline' | 'process-tree' | 'metrics' | 'prompts' | 'tool-calls';
 
 export default function Home() {
   const [file, setFile] = useState<File | null>(null);
@@ -260,6 +262,26 @@ export default function Home() {
                   >
                     Metrics
                   </button>
+                  <button
+                    onClick={() => setViewMode('prompts')}
+                    className={`px-3 py-1 text-sm rounded-md transition-colors ${
+                      viewMode === 'prompts'
+                        ? 'bg-blue-600 text-white'
+                        : 'text-gray-600 hover:bg-gray-100'
+                    }`}
+                  >
+                    Prompts
+                  </button>
+                  <button
+                    onClick={() => setViewMode('tool-calls')}
+                    className={`px-3 py-1 text-sm rounded-md transition-colors ${
+                      viewMode === 'tool-calls'
+                        ? 'bg-blue-600 text-white'
+                        : 'text-gray-600 hover:bg-gray-100'
+                    }`}
+                  >
+                    Tool Calls
+                  </button>
                 </div>
                 
                 {/* Action Buttons */}
@@ -296,6 +318,10 @@ export default function Home() {
               <TimelineView events={events} />
             ) : viewMode === 'metrics' ? (
               <ResourceMetricsView events={events} />
+            ) : viewMode === 'prompts' ? (
+              <PromptView events={events} />
+            ) : viewMode === 'tool-calls' ? (
+              <ToolCallView events={events} />
             ) : (
               <ProcessTreeView events={events} />
             )

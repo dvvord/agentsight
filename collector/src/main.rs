@@ -13,7 +13,7 @@ mod server;
 use framework::{
     binary_extractor::BinaryExtractor,
     runners::{SslRunner, StdioRunner, ProcessRunner, AgentRunner, SystemRunner, RunnerError, Runner},
-    analyzers::{OutputAnalyzer, FileLogger, SSEProcessor, HTTPParser, HTTPFilter, AuthHeaderRemover, SSLFilter, TimestampNormalizer, print_global_http_filter_metrics, print_global_ssl_filter_metrics}
+    analyzers::{OutputAnalyzer, FileLogger, SSEProcessor, HTTPParser, HTTPFilter, AuthHeaderRemover, SSLFilter, TimestampNormalizer, PromptExtractor, ToolCallExtractor, print_global_http_filter_metrics, print_global_ssl_filter_metrics}
 };
 
 use server::WebServer;
@@ -307,6 +307,36 @@ enum Commands {
     },
 }
 
+/// Returns (http_filter_patterns, ssl_filter_patterns) tuned for a specific agent.
+fn get_agent_filter_presets(comm: &str) -> (Vec<String>, Vec<String>) {
+    match comm {
+        "claude" => (
+            vec![
+                "request.path_prefix=/v1/rgstr | response.status_code=202 | request.method=HEAD | response.body=".to_string(),
+            ],
+            vec![
+                "data=0\\r\\n\\r\\n | data.type=binary".to_string(),
+            ],
+        ),
+        "nanobot" | "python" => (
+            vec![
+                "response.status_code=204 | request.path_prefix=/health | response.body=".to_string(),
+            ],
+            vec![
+                "data=0\\r\\n\\r\\n | data.type=binary".to_string(),
+            ],
+        ),
+        _ => (
+            vec![
+                "response.body=".to_string(),
+            ],
+            vec![
+                "data=0\\r\\n\\r\\n | data.type=binary".to_string(),
+            ],
+        ),
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Initialize env_logger with default log level of info
@@ -328,13 +358,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         Commands::Stdio { pid, uid, comm, all_fds, max_bytes, quiet, rotate_logs, max_log_size, server, server_port, log_file } => run_raw_stdio(&binary_extractor, *pid, *uid, comm.as_deref(), *all_fds, *max_bytes, *quiet, *rotate_logs, *max_log_size, *server, *server_port, log_file).await.map_err(convert_runner_error)?,
         Commands::Trace { ssl, ssl_uid, pid, comm, ssl_filter, ssl_handshake, ssl_http, ssl_raw_data, process, stdio, stdio_uid, stdio_comm, stdio_all_fds, stdio_max_bytes, duration, mode, system, system_interval, http_filter, disable_auth_removal, binary_path, log_file, quiet, rotate_logs, max_log_size, server, server_port } => run_trace(&binary_extractor, *ssl, *pid, *ssl_uid, comm.as_deref(), ssl_filter, *ssl_handshake, *ssl_http, *ssl_raw_data, *process, *stdio, *stdio_uid, stdio_comm.as_deref(), *stdio_all_fds, *stdio_max_bytes, *duration, *mode, *system, *system_interval, http_filter, *disable_auth_removal, binary_path.as_deref(), log_file, *quiet, *rotate_logs, *max_log_size, *server, *server_port).await.map_err(convert_runner_error)?,
         Commands::Record { comm, binary_path, log_file, rotate_logs, max_log_size, server_port } => {
-            // Predefined filter patterns optimized for agent monitoring
-            let http_filter_patterns = vec![
-                "request.path_prefix=/v1/rgstr | response.status_code=202 | request.method=HEAD | response.body=".to_string(),
-            ];
-            let ssl_filter_patterns = vec![
-                "data=0\\r\\n\\r\\n | data.type=binary".to_string(),
-            ];
+            // Agent-aware filter presets
+            let (http_filter_patterns, ssl_filter_patterns) = get_agent_filter_presets(comm);
+
 
             // Enable system monitoring by default for record command
             run_trace(&binary_extractor, true, None, None, Some(comm), &ssl_filter_patterns, false, true, false, true, false, None, None, false, 8192, None, None, true, 2, &http_filter_patterns, false, binary_path.as_deref(), log_file, true, *rotate_logs, *max_log_size, true, *server_port).await.map_err(convert_runner_error)?
@@ -640,7 +666,11 @@ async fn run_trace(
                 HTTPParser::new().disable_raw_data()
             };
             ssl_runner = ssl_runner.add_analyzer(Box::new(http_parser));
-            
+
+            // Add prompt and tool call extractors (after HTTP parsing, before filtering)
+            ssl_runner = ssl_runner.add_analyzer(Box::new(PromptExtractor::new()));
+            ssl_runner = ssl_runner.add_analyzer(Box::new(ToolCallExtractor::new()));
+
             // Add HTTP filter to SSL runner if patterns are provided
             if !http_filter.is_empty() {
                 ssl_runner = ssl_runner.add_analyzer(Box::new(HTTPFilter::with_patterns(http_filter.to_vec())));
